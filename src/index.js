@@ -18,6 +18,16 @@ app.use(express.json())
 const PORT = 5000
 
 
+// har bir so'rovdan oldin DB ulanganini tekshiramiz
+app.use(async (req, res, next) => {
+    try {
+        await connectDatabase()
+        next()
+    } catch (e) {
+        res.status(503).json({ message: "Database bilan ulanishda xatolik" })
+    }
+})
+
 app.use('/users', userRoute)
 
 
@@ -29,12 +39,28 @@ const io = new Server(server, {
 })
 
 io.on('connection', (user) => {
-    console.log('User connected:', user.id)
+    // client ulanayotganda o'z userId'sini yuboradi: io(URL, { auth: { userId } })
+    const userId = user.handshake.auth.userId
+    console.log('User connected:', user.id, 'userId:', userId)
+
+    if (!userId) {
+        return user.disconnect()
+    }
+
+    // har bir user o'z id'si nomidagi xonaga (room) qo'shiladi
+    user.join(userId)
 
     user.on('message', (data) => {
-        console.log('message:', data)
+        const message = {
+            sender: userId, // sender'ni clientdan emas, ulanishdan olamiz
+            recipient: data.recipient,
+            content: data.content,
+            timestamp: data.timestamp || new Date(),
+        }
+        console.log('message:', message)
 
-        io.emit('message', data)
+        // faqat qabul qiluvchiga va yuboruvchining o'ziga yuboramiz
+        io.to(message.recipient).to(userId).emit('message', message)
     })
 
     user.on('disconnect', () => {
@@ -47,4 +73,4 @@ server.listen(PORT, () => {
     console.log(`Server http://localhost:${PORT} PORTDA da ishga tushdi `)
 })
 
-connectDatabase()
+connectDatabase().catch(() => {})
